@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 from datetime import datetime, timedelta, timezone
 
@@ -10,6 +11,9 @@ import httpx
 from fastapi import HTTPException, Request
 
 from .db import connect_db
+from .balboa_store import read_singleton
+
+_LOG = logging.getLogger(__name__)
 from .balboa_permission import authorized, set_authorized, require_authorized, BalboaControlDisabled
 
 ENTITY = "climate.bp6013g1"
@@ -46,16 +50,14 @@ def _init():
 
 
 def _state():
-    _init()
-    with connect_db(timeout=10) as db:
-        row = db.execute(
-            "SELECT state, ends_at, previous_preset, last_error FROM balboa_comfort_override WHERE id=1"
-        ).fetchone()
+    row = read_singleton(
+        "SELECT state, ends_at, previous_preset, last_error FROM balboa_comfort_override WHERE id=1", _init
+    )
     return dict(zip(("state", "ends_at", "previous_preset", "last_error"), row))
 
 
 def _save(state, ends_at=None, previous_preset=None, last_error=None):
-    _init()
+    _state()
     with connect_db(timeout=10) as db:
         db.execute(
             """UPDATE balboa_comfort_override
@@ -69,6 +71,7 @@ class BalboaComfort:
         self.lock = asyncio.Lock()
         self.task = None
         self._stop = asyncio.Event()
+        self.worker_error = None
 
     def _connection(self):
         token = os.getenv("SUPERVISOR_TOKEN") or os.getenv("HA_ACCESS_TOKEN")
@@ -106,6 +109,7 @@ class BalboaComfort:
 
     async def status(self):
         s = await asyncio.to_thread(_state)
+        s["worker_error"] = self.worker_error
         s["active"] = s["state"] == "active" and bool(s["ends_at"]) and _now() < _parse(s["ends_at"])
         return s
 
@@ -174,7 +178,14 @@ class BalboaComfort:
 
     async def run(self):
         while not self._stop.is_set():
-            await self.reconcile()
+            try:
+                await self.reconcile()
+                self.worker_error = None
+            except Exception as exc:
+                error = repr(exc)
+                if self.worker_error != error:
+                    _LOG.warning("Balboa comfort reconcile deferred: %s", error)
+                self.worker_error = error
             try:
                 await asyncio.wait_for(self._stop.wait(), timeout=_POLL_SECONDS)
             except asyncio.TimeoutError:
@@ -188,8 +199,12 @@ class BalboaComfort:
     async def stop(self):
         self._stop.set()
         if self.task:
-            await self.task
-            self.task = None
+            try:
+                await self.task
+            except Exception:
+                _LOG.exception("Balboa comfort worker failed before shutdown")
+            finally:
+                self.task = None
 
 
 def install_balboa_comfort(app):
@@ -284,18 +299,49 @@ def install_balboa_comfort(app):
     @asynccontextmanager
     async def spa_lifespan(application):
         async with previous_lifespan(application) as state:
-            # Preserve explicit opt-in only; stale Bada nu must never restart writes.
-            if not await asyncio.to_thread(authorized):
-                await asyncio.to_thread(_save, "idle")
-            comfort.start()
-            scheduler.start()
-            heat_pause.start()
+            stopping = asyncio.Event()
+
+            async def start_spa_when_ready():
+                # Do not delay the core app or interpret a database error as
+                # permission. Retry without starting any unattended spa writer.
+                last_error = None
+                while not stopping.is_set():
+                    try:
+                        async with comfort.lock:
+                            if not await asyncio.to_thread(authorized):
+                                record = await asyncio.to_thread(_state)
+                                if record["state"] != "idle":
+                                    await asyncio.to_thread(_save, "idle")
+                            if stopping.is_set():
+                                return
+                            comfort.start()
+                            scheduler.start()
+                            heat_pause.start()
+                            return
+                    except Exception as exc:
+                        error = repr(exc)
+                        if last_error != error:
+                            _LOG.warning("Balboa startup deferred: %s", error)
+                        last_error = error
+                    try:
+                        await asyncio.wait_for(stopping.wait(), timeout=_POLL_SECONDS)
+                    except asyncio.TimeoutError:
+                        pass
+
+            bootstrap = asyncio.create_task(start_spa_when_ready(), name="balboa-startup")
             try:
                 yield state
             finally:
-                await heat_pause.stop()
-                await scheduler.stop()
-                await comfort.stop()
+                stopping.set()
+                await bootstrap
+                comfort._stop.set()
+                # An optional subsystem must not prevent the core inverter
+                # release and persistence teardown from running.
+                for worker in (heat_pause, scheduler, comfort):
+                    try:
+                        await worker.stop()
+                    except Exception:
+                        _LOG.exception("Balboa worker shutdown failed: %s", type(worker).__name__)
 
     app.router.lifespan_context = spa_lifespan
     app.state.balboa_comfort_installed = True

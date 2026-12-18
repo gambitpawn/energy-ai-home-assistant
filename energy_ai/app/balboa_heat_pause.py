@@ -8,6 +8,7 @@ import httpx
 from fastapi import HTTPException
 
 from .db import connect_db
+from .balboa_store import read_singleton
 from .balboa_permission import authorized, set_authorized
 from .balboa_heat_scheduler import set_control_enabled, control_enabled
 
@@ -19,7 +20,7 @@ def now():
     return datetime.now(timezone.utc)
 
 
-def read_record():
+def _init_record():
     with connect_db(timeout=10) as db:
         db.execute("""CREATE TABLE IF NOT EXISTS balboa_heat_pause (
             id INTEGER PRIMARY KEY CHECK(id=1), status TEXT NOT NULL,
@@ -27,7 +28,10 @@ def read_record():
             last_error TEXT, updated_at TEXT NOT NULL
         )""")
         db.execute("INSERT OR IGNORE INTO balboa_heat_pause(id,status,updated_at) VALUES(1,'idle',?)", (now().isoformat(),))
-        row = db.execute("SELECT status,expires_at,original_target,original_range,last_error,updated_at FROM balboa_heat_pause WHERE id=1").fetchone()
+
+
+def read_record():
+    row = read_singleton("SELECT status,expires_at,original_target,original_range,last_error,updated_at FROM balboa_heat_pause WHERE id=1", _init_record)
     return dict(zip(("status","expires_at","original_target","original_range","last_error","updated_at"), row))
 
 

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from datetime import datetime, timedelta, timezone
 from statistics import median
 
@@ -9,6 +10,9 @@ import httpx
 
 from .optimizer_store import latest_plan
 from .db import connect_db
+from .balboa_store import read_singleton
+
+_LOG = logging.getLogger(__name__)
 from .balboa_permission import authorized, require_authorized
 from .balboa_comfort import ENTITY, _now, _state, BalboaComfort
 
@@ -17,11 +21,14 @@ MAX_OFF_MINUTES = 90
 MIN_COMMAND_SPACING_MINUTES = 15
 POLL_SECONDS = 60
 
-def control_enabled():
+def _init_settings():
     with connect_db(timeout=10) as db:
         db.execute('CREATE TABLE IF NOT EXISTS balboa_heat_settings (id INTEGER PRIMARY KEY CHECK(id=1), enabled INTEGER NOT NULL DEFAULT 0)')
         db.execute('INSERT OR IGNORE INTO balboa_heat_settings(id,enabled) VALUES(1,0)')
-        return bool(db.execute('SELECT enabled FROM balboa_heat_settings WHERE id=1').fetchone()[0])
+
+
+def control_enabled():
+    return bool(read_singleton('SELECT enabled FROM balboa_heat_settings WHERE id=1', _init_settings)[0])
 
 def set_control_enabled(enabled):
     control_enabled()
@@ -182,20 +189,23 @@ class BalboaHeatScheduler:
 
     async def stop(self):
         self._stop.set()
+        if self.task is None:
+            return
         if self.task:
             self.task.cancel()
             await asyncio.gather(self.task, return_exceptions=True)
             self.task = None
         # Disable is a strict no-write state, including during shutdown.
         async with self.comfort.lock:
-            if not await asyncio.to_thread(authorized) or not await asyncio.to_thread(control_enabled):
-                return
             try:
+                if not await asyncio.to_thread(authorized) or not await asyncio.to_thread(control_enabled):
+                    return
                 data = await self.comfort._read()
                 if data.get("state") == "off":
                     await self._set_mode("heat")
-            except Exception:
-                pass
+            except Exception as exc:
+                self.last_error = repr(exc)
+                _LOG.warning("Balboa shutdown heat restoration not verified: %s", exc)
 
     def status(self):
         return {"policy": "heat_off_guarded_v1", "enabled": self.enabled, "write_authorized": authorized(), "last_error": self.last_error,
