@@ -574,6 +574,7 @@ _BASE_LIFESPAN = app.router.lifespan_context
 @asynccontextmanager
 async def runtime_lifespan(application):
     global _NEEDS_STARTUP_RELEASE
+    print("energy-ai startup: checking pending inverter release", flush=True)
     if release_status().get("release_pending"):
         try:
             release = await ADAPTER.safe_release()

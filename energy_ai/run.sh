@@ -1,6 +1,10 @@
 #!/usr/bin/env sh
 set -eu
 
+echo "energy-ai startup: run.sh entered"
+export PYTHONUNBUFFERED=1
+export PYTHONFAULTHANDLER=1
+
 OPENAI_API_KEY="$(python3 -c 'import json; print(json.load(open("/data/options.json")).get("openai_api_key",""))')"
 OPENAI_MODEL="$(python3 -c 'import json; print(json.load(open("/data/options.json")).get("openai_model","gpt-5.6-luna"))')"
 HA_ACCESS_TOKEN="$(python3 -c 'import json; print(json.load(open("/data/options.json")).get("ha_access_token",""))')"
@@ -10,6 +14,9 @@ export OPENAI_API_KEY
 export OPENAI_MODEL
 export HA_ACCESS_TOKEN
 export HA_BASE_URL
+OFFLINE_MAINTENANCE_ENABLED="$(python3 -c 'import json; print("true" if json.load(open("/data/options.json")).get("offline_maintenance_enabled") is True else "false")')"
+export OFFLINE_MAINTENANCE_ENABLED
+echo "energy-ai startup: configuration loaded; offline maintenance=$OFFLINE_MAINTENANCE_ENABLED"
 export ENERGY_AI_DB=/data/energy_ai.db
 
 # Raspberry Pi 5 has four logical CPU cores. Keep native numerical libraries and
@@ -22,7 +29,9 @@ export OMP_NUM_THREADS=2
 export OPENBLAS_NUM_THREADS=2
 export MKL_NUM_THREADS=2
 
+echo "energy-ai startup: cold database recovery check"
 /opt/energy-ai/venv/bin/python -m app.cold_start_maintenance
+echo "energy-ai startup: launching uvicorn on port 8099"
 
 exec /opt/energy-ai/venv/bin/uvicorn app.runtime_operator:app \
   --app-dir /opt/energy-ai \

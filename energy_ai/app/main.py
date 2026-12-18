@@ -228,16 +228,21 @@ async def _forecast_maintenance_loop():
 @asynccontextmanager
 async def lifespan(app):
     global collector_task,maintenance_task,price_retry_task
+    print("energy-ai startup: initializing SQLite schema", flush=True)
     init_db()
+    print("energy-ai startup: collecting initial HA state", flush=True)
     # Historical bucket repair runs in a bounded maintenance worker after startup.
     try: await collector.run_once()
     except Exception as exc: collector.last_error=repr(exc)
     for coro in (_refresh_price_horizon,_refresh_pv_forecast,_refresh_load_forecast,_refresh_optimizer_plan):
+        print(f"energy-ai startup: {coro.__name__}", flush=True)
         try: await coro()
-        except Exception: pass
+        except Exception as exc: print(f"energy-ai startup: {coro.__name__} failed ({type(exc).__name__})", flush=True)
     for fn in (evaluate_matured_forecasts,evaluate_matured_load_forecasts):
+        print(f"energy-ai startup: {fn.__name__}", flush=True)
         try: await asyncio.to_thread(fn,7)
-        except Exception: pass
+        except Exception as exc: print(f"energy-ai startup: {fn.__name__} failed ({type(exc).__name__})", flush=True)
+    print("energy-ai startup: core initialization complete", flush=True)
     collector_task=asyncio.create_task(collector.loop()); maintenance_task=asyncio.create_task(_forecast_maintenance_loop()); price_retry_task=asyncio.create_task(_price_retry_loop(),name="energy-ai-price-retry"); yield; collector.stop()
     tasks=[task for task in (collector_task,maintenance_task,price_retry_task) if task]
     for task in tasks:

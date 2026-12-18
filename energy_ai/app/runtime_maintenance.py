@@ -8,7 +8,7 @@ from . import model_selector as selector
 from .adaptive_auto import automatic_maintenance_once as adaptive_maintenance_once
 from .adaptive_learning import active_run
 from .db import repair_missing_15m
-from .db_compaction import prepare_restart_if_safe, ask_supervisor_to_restart
+from .db_compaction import prepare_restart_if_safe, ask_supervisor_to_restart, offline_maintenance_enabled
 from .production_state import status as production_status
 from .evaluation_decomposition import run_pending_evaluation_decomposition
 from .maintenance_coordination import LANE_EVALUATION, LANE_HEAVY, run_low_priority
@@ -143,6 +143,8 @@ async def _monthly_compaction_loop() -> None:
     """
     while True:
         await asyncio.sleep(_seconds_until_daily_utc(hour=4, minute=7))
+        if not offline_maintenance_enabled():
+            continue
         try:
             prod = await asyncio.to_thread(production_status)
             prepared = await asyncio.to_thread(prepare_restart_if_safe, production=prod)

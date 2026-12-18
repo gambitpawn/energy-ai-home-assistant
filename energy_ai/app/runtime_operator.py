@@ -1,12 +1,16 @@
 from __future__ import annotations
 
+print("energy-ai startup: importing operator runtime", flush=True)
+
 from . import engine_operator_selection as engine_operator_selection_module
 from .persistent_operating_mode import install_persistent_operating_mode, prepare_startup
 
 # Capture the persisted operator intent before runtime.py performs its mandatory
 # startup disarm. This ordering is critical: runtime.py intentionally stages the
 # physical actuator in Shadow on every new process.
+print("energy-ai startup: reading persisted operating mode", flush=True)
 _STARTUP_MODE_STATE = prepare_startup()
+print("energy-ai startup: loading base runtime", flush=True)
 
 from . import runtime as base
 from . import operator_mode_control as operator_mode_control_module
@@ -126,7 +130,9 @@ EXTRAORDINARY_ACTIONS_RUNTIME = install_extraordinary_actions(
 # without forking an already-threaded uvicorn process. Its lifespan wrapper is
 # intentionally installed before persistent operating-mode handling so shutdown
 # terminates heavy CPU work before the clean-shutdown marker is written.
+print("energy-ai startup: starting maintenance supervisors", flush=True)
 MAINTENANCE_PROCESS = install_process_worker(app=app)
+print("energy-ai startup: maintenance supervisors initialized", flush=True)
 
 # Pool integration starts read-only. Apply mappings verified on the installed
 # AquaTemp entity surface before installing routes: O08 is actual compressor
@@ -276,3 +282,5 @@ async def retired_physical_cap_status():
 
 app.version = RELEASE_BUILD
 app.openapi_schema = None
+
+print("energy-ai startup: operator runtime imported", flush=True)
