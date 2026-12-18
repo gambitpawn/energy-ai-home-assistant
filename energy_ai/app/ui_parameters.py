@@ -143,6 +143,12 @@ PARAMETERS: list[dict[str, Any]] = [
     P("Actuator – safety", "actuator_ack_tolerance_kw", "Power-target acknowledgement tolerance", "float", 0.10, "Maximum difference between safe target and Solinteg readback.", unit="kW", recommended="0.10 kW.", minimum=0.01, maximum=2, step=0.01),
     P("Actuator – safety", "actuator_zero_deadband_kw", "Zero deadband", "float", 0.05, "Safe actions smaller than this are sent as zero.", unit="kW", minimum=0, maximum=1, step=0.01),
     P("Actuator – safety", "actuator_min_action_change_kw", "Minimum command change", "float", 0.10, "Do not rewrite the target for tiny optimizer changes if the previous target remains safe.", unit="kW", recommended="0.10 kW.", minimum=0, maximum=2, step=0.01),
+    P("Actuator – recovery", "actuator_recovery_enabled", "Automatic zero recovery", "bool", False, "Allow recovery of approved transient faults at zero target; restart required."),
+    P("Actuator – recovery", "actuator_recovery_modes", "Allowed fallback modes", "str", "ToU,General", "Comma-separated approved grid-connected fallback modes; restart required."),
+    P("Actuator – recovery", "actuator_recovery_stable_seconds", "Stability interval", "int", 60, "Minimum fresh source observation span.", unit="s", minimum=30, maximum=300, step=30),
+    P("Actuator – recovery", "actuator_recovery_window_seconds", "Recovery window", "int", 1800, "Time limit for automatic recovery after a fault.", unit="s", minimum=300, maximum=7200, step=300),
+    P("Actuator – recovery", "actuator_recovery_max_attempts", "Physical attempts", "int", 2, "Maximum physical rearm attempts.", minimum=1, maximum=3, step=1),
+    P("Actuator – recovery", "actuator_recovery_observations", "Fresh observations", "int", 3, "Distinct advancing phase-voltage reports required.", minimum=2, maximum=5, step=1),
     P("Actuator – safety", "actuator_watchdog_poll_seconds", "Watchdog interval", "int", 30, "How often ACTIVE verifies mode, target readback, candidate validity and safety envelope.", unit="s", recommended="30 s.", minimum=10, maximum=300, step=10),
     P("Actuator – safety", "actuator_max_physical_command_kw", "Maximum physical command", "float", 2.0, "Final symmetric downstream cap on battery charge/discharge power sent to Solinteg. It does not change optimizer/model decisions.", unit="kW", recommended="2 kW for commissioning; increase deliberately after verified operation.", minimum=0.0, maximum=8.0, step=0.5, physical="Applied after deterministic SOC/grid safety and before Solinteg dispatch."),
 ]

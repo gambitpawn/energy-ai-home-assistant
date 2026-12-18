@@ -1,5 +1,5 @@
 name: "Energy AI"
-version: "1.0.149"
+version: "1.0.150"
 slug: "energy_ai"
 description: "Energy AI forecasts, optimization, model selection and explicitly armed deterministic Solinteg actuation for Home Assistant."
 stage: experimental
@@ -110,6 +110,12 @@ options:
   actuator_zero_deadband_kw: 0.05
   actuator_min_action_change_kw: 0.10
   actuator_watchdog_poll_seconds: 30
+  actuator_recovery_enabled: false
+  actuator_recovery_modes: "ToU,General"
+  actuator_recovery_stable_seconds: 60
+  actuator_recovery_window_seconds: 1800
+  actuator_recovery_max_attempts: 2
+  actuator_recovery_observations: 3
   # Legacy compatibility only; ignored by the runtime. Physical power is bounded
   # by the configured battery and deterministic SOC/grid safety limits instead.
   actuator_max_physical_command_kw: 8.0
@@ -219,6 +225,12 @@ schema:
   actuator_zero_deadband_kw: "float(0,1)"
   actuator_min_action_change_kw: "float(0,2)"
   actuator_watchdog_poll_seconds: "int(10,300)"
+  actuator_recovery_enabled: bool
+  actuator_recovery_modes: str
+  actuator_recovery_stable_seconds: "int(30,300)"
+  actuator_recovery_window_seconds: "int(300,7200)"
+  actuator_recovery_max_attempts: "int(1,3)"
+  actuator_recovery_observations: "int(2,5)"
   actuator_max_physical_command_kw: "float(0,8)"
 
   tariff_enabled: bool

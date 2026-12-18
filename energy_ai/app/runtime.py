@@ -22,6 +22,7 @@ from .actuator_diagnostics_v188 import install_actuator_diagnostics_patch
 from .actuator_physical_cap_v190 import install_physical_command_cap_patch
 from .actuator_release_state import TrackedSolintegCommandAdapter, mark_release_pending, release_status
 from .actuator_timing_v194 import install_decision_start_scheduler
+from .actuator_mode_recovery import recovery_tick, coordinator_status
 from .adaptive_deterministic import AdaptiveDeterministicV1
 from .adaptive_learning import current_parameters, mark_orphaned_running_runs
 from .db import DB_PATH
@@ -54,7 +55,9 @@ from .tariff_entry import app
 from .tariff_scenarios import LOCAL_TZ as TARIFF_LOCAL_TZ, _calendar_active
 from .user_override_forecast import build_override_aware_forecast
 
-RUNTIME_BUILD = "1.0.94"
+from .release_version import RELEASE_VERSION
+
+RUNTIME_BUILD = RELEASE_VERSION
 OPTIONS_PATH = Path("/data/options.json")
 
 CURRENT_ECONOMICS_CONFIG = install_current_economics(core.cfg)
@@ -530,10 +533,14 @@ async def _actuator_watchdog_loop() -> None:
                 # ACTIVE supervision must never be skipped because the persisted
                 # release-retry record is temporarily unavailable.
                 await ACTUATOR.watchdog_tick()
-            elif release_status().get("release_pending"):
-                release = await ADAPTER.safe_release()
-                if release.get("released"):
-                    _NEEDS_STARTUP_RELEASE = False
+            elif coordinator_status(ACTUATOR)["pending"]:
+                await recovery_tick(ACTUATOR)
+            elif (await asyncio.to_thread(release_status)).get("release_pending"):
+                async with ACTUATOR_TIMING._control_lock:
+                    if not production_status().get("physical_writes_enabled") and (await asyncio.to_thread(release_status)).get("release_pending"):
+                        release = await ADAPTER.safe_release()
+                        if release.get("released"):
+                            _NEEDS_STARTUP_RELEASE = False
         except Exception:
             pass
         await asyncio.sleep(max(10.0, float((core.cfg.get("actuator") or {}).get("watchdog_poll_seconds", 30.0))))

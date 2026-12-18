@@ -166,7 +166,13 @@ class Collector:
             observed=observed.astimezone(timezone.utc)
         except Exception:
             return None
+        fields = {"soc_pct": "battery_soc_pct", "load_kw": "house_load_kw",
+                  "pv_kw": "pv_power_kw", "grid_kw": "grid_power_kw", "battery_kw": "battery_power_kw"}
+        reports = {key: (getattr(getattr(state, field, None), "last_reported", None)
+                         or getattr(getattr(state, field, None), "last_updated", None))
+                   for key, field in fields.items()}
         return {
+            "source_reported_at": reports,
             "observed_at":observed.isoformat(),
             "age_seconds":max(0.0,(datetime.now(timezone.utc)-observed).total_seconds()),
             "soc_pct":value("battery_soc_pct"),

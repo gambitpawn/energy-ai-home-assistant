@@ -10,6 +10,8 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse
 
 from .actuator_release_state import release_status
+from .control_serialization import manual_transition
+from .actuator_mode_recovery import coordinator_status
 from .actuator_timing_v194 import candidate_start_status
 from .dashboard import DASHBOARD_HTML
 from .db import DB_PATH
@@ -32,12 +34,21 @@ function operatorModeCard(){
   $('operatorModeControl').querySelectorAll('[data-mode]').forEach(btn=>btn.addEventListener('click',()=>setOperatorMode(btn.dataset.mode)));
 }
 function paintOperatorMode(d){
+  const overview=$('overview');
+  if(overview){
+    let banner=$('autoRecoveryOverview');
+    if(!banner){overview.insertAdjacentHTML('afterbegin','<div id="autoRecoveryOverview" class="card" hidden></div>');banner=$('autoRecoveryOverview')}
+    const recovery=d.recovery||{};
+    banner.hidden=!recovery.pending;
+    if(recovery.pending)banner.textContent='Paused · automatic recovery: '+recovery.phase+' · '+recovery.reason;
+  }
   operatorModeCard();
   const selected=d.selected_mode||'shadow',prod=d.production||{},state=$('operatorModeState');
   $('operatorModeControl').querySelectorAll('[data-mode]').forEach(btn=>{btn.classList.toggle('is-selected',btn.dataset.mode===selected);btn.disabled=operatorModeBusy});
   if(!state)return;
   const raw=prod.operating_mode||selected;
   if(selected==='active')state.innerHTML=`<strong>ACTIVE</strong> · physical writes enabled · actuator ${prod.actuator_ready?'ready':'not ready'}`;
+  else if(raw==='paused'&&d.recovery?.pending)state.textContent='PAUSED · automatic recovery: '+d.recovery.phase+' · '+d.recovery.reason;
   else if(raw==='paused')state.innerHTML=`<strong>SHADOW</strong> · runtime is paused after a fault; selecting Active will run the full activation sequence again.`;
   else state.innerHTML=`<strong>SHADOW</strong> · no physical battery writes${prod.actuator_ready?' · actuator armed':''}`;
 }
@@ -64,6 +75,7 @@ async function setOperatorMode(mode){
   }finally{operatorModeBusy=false;await loadOperatorMode()}
 }
 operatorModeCard();loadOperatorMode();
+setInterval(()=>{if(!operatorModeBusy)loadOperatorMode()},30000);
 $('tabs')?.addEventListener('click',e=>{if(e.target.closest('.tab')?.dataset.view==='parameters')loadOperatorMode()});
 </script>
 '''
@@ -168,6 +180,7 @@ def install_operator_mode_control(
             "ok": True,
             "selected_mode": selected,
             "production": prod,
+            "recovery": coordinator_status(actuator),
             "startup_policy": "safe_default_shadow_after_addon_restart",
             "activation_policy": "preflight_arm_current_candidate_or_zero_hold",
             "decision_start_policy": "future_candidates_remain_pending_until_start",
@@ -189,6 +202,7 @@ def install_operator_mode_control(
         return payload({"timing": timing_scheduler.status()})
 
     @app.post("/control/operator-mode/shadow", tags=["control"])
+    @manual_transition(actuator)
     async def operator_mode_shadow():
         authority = control_authority_status()
         if authority.get("blocking"):
@@ -211,12 +225,14 @@ def install_operator_mode_control(
         return payload({"transition": "safe_release_and_disarm", "disarm": result})
 
     @app.post("/control/operator-mode/active", tags=["control"])
+    @manual_transition(actuator)
     async def operator_mode_active():
         current = production_status()
         if current.get("operating_mode") == "active" and current.get("physical_writes_enabled") and current.get("actuator_ready"):
             queued = await queue_latest_future(datetime.now(timezone.utc))
             return payload({"transition": "already_active", "queued_future": queued, "timing": timing_scheduler.status()})
 
+        timing_scheduler.recovery_not_before = None
         release = None
         if release_status().get("release_pending"):
             release = await adapter.safe_release()

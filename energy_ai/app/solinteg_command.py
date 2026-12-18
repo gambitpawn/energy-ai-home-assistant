@@ -296,6 +296,9 @@ class SolintegCommandAdapter:
         return {
             "entities": entities.as_dict(),
             "working_mode": mode.get("state"),
+            "mode_reported_at": mode.get("last_reported") or mode.get("last_updated"),
+            "mode_context_user_id": (mode.get("context") or {}).get("user_id"),
+            "target_reported_at": target.get("last_reported") or target.get("last_updated"),
             "working_mode_options": (mode.get("attributes") or {}).get("options"),
             "battery_power_target_kw": None if target.get("state") in (None, "unknown", "unavailable", "") else float(target.get("state")),
             "target_min_kw": (target.get("attributes") or {}).get("min"),
@@ -383,6 +386,7 @@ class SolintegCommandAdapter:
             values.append({
                 "entity_id": str(item.get("entity_id") or ""),
                 "voltage_v": voltage,
+                "reported_at": item.get("last_reported") or item.get("last_updated"),
             })
         values.sort(key=lambda item: item["entity_id"])
         if not values:

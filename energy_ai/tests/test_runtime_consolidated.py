@@ -14,8 +14,9 @@ def test_consolidated_runtime_imports_without_versioned_entry_chain(tmp_path):
 
     runtime = importlib.import_module("app.runtime")
 
-    assert runtime.RUNTIME_BUILD == "1.0.94"
-    assert runtime.app.version == "1.0.94"
+    from app.release_version import RELEASE_VERSION
+    assert runtime.RUNTIME_BUILD == RELEASE_VERSION
+    assert runtime.app.version == RELEASE_VERSION
 
     loaded_legacy = sorted(
         name for name in sys.modules
