@@ -148,3 +148,57 @@ def test_interrupted_swap_rolls_back_compacted_candidate(tmp_path):
     assert result["status"] == "interrupted_swap_rolled_back"
     with sqlite3.connect(source) as c:
         assert c.execute("SELECT COUNT(*) FROM neural_training_sample").fetchone()[0] == 1
+
+
+def test_disabled_compaction_preserves_source_and_pending_request(tmp_path, monkeypatch):
+    from app import db_compaction as compaction
+    source = tmp_path / "energy_ai.db"
+    _database(source)
+    marker, _, target, rollback = _paths(source)
+    marker.write_text("{}", encoding="utf-8")
+    initial_bytes = source.read_bytes()
+    def unexpected(*args):
+        raise AssertionError("disabled maintenance must not run a large DB operation")
+    monkeypatch.setattr(compaction, "_row_counts", unexpected)
+    monkeypatch.setattr(compaction, "_integrity", unexpected)
+    result = compact_before_server_start(source, allow_compaction=False)
+    assert result["status"] == "disabled_pending_deferred"
+    assert marker.exists()
+    assert source.read_bytes() == initial_bytes
+    assert not rollback.exists() and not target.exists()
+
+
+def test_disabled_compaction_recovers_interrupted_swap_before_server(tmp_path):
+    source = tmp_path / "energy_ai.db"
+    _database(source)
+    marker, _, _, rollback = _paths(source)
+    marker.write_text("{}", encoding="utf-8")
+    os.replace(source, rollback)
+    outcome = compact_before_server_start(source, allow_compaction=False)
+    assert outcome["status"] == "interrupted_swap_recovered"
+    assert source.exists() and not rollback.exists()
+    with sqlite3.connect(source) as c:
+        assert c.execute("SELECT COUNT(*) FROM adaptive_parameter_state").fetchone()[0] == 1
+
+
+def test_disabled_compaction_missing_database_still_fails_closed(tmp_path):
+    source = tmp_path / "energy_ai.db"
+    marker, _, _, _ = _paths(source)
+    marker.write_text("{}", encoding="utf-8")
+    assert compact_before_server_start(source, allow_compaction=False)["status"] == "database_missing"
+    assert not source.exists()
+
+
+def test_cold_start_defaults_to_deferred_and_logs_before_work(monkeypatch, capsys):
+    from app import cold_start_maintenance as cold
+    monkeypatch.delenv("OFFLINE_MAINTENANCE_ENABLED", raising=False)
+    def check(*, allow_compaction):
+        assert allow_compaction is False
+        assert "checking database" in capsys.readouterr().out
+        return {"status": "disabled_pending_deferred"}
+    def cleanup():
+        raise AssertionError("cleanup cannot block safe startup")
+    monkeypatch.setattr(cold, "compact_before_server_start", check)
+    monkeypatch.setattr(cold, "remove_retired_model_artifacts", cleanup)
+    assert cold.main() == 0
+    assert "optional cleanup deferred" in capsys.readouterr().out

@@ -1,5 +1,5 @@
 name: "Energy AI"
-version: "1.0.151"
+version: "1.0.152"
 slug: "energy_ai"
 description: "Energy AI forecasts, optimization, model selection and explicitly armed deterministic Solinteg actuation for Home Assistant."
 stage: experimental
@@ -26,6 +26,7 @@ map:
 backup: hot
 
 options:
+  offline_maintenance_enabled: false
   poll_seconds: 60
   stale_after_seconds: 180
 
@@ -142,6 +143,7 @@ options:
   ha_base_url: "http://homeassistant.local"
 
 schema:
+  offline_maintenance_enabled: bool
   poll_seconds: "int(15,900)"
   stale_after_seconds: "int(30,3600)"
 

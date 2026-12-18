@@ -48,6 +48,10 @@ def _write_json(path: Path, data: dict) -> None:
     os.replace(temporary, path)
 
 
+def offline_maintenance_enabled() -> bool:
+    return os.environ.get("OFFLINE_MAINTENANCE_ENABLED", "").lower() == "true"
+
+
 def status(database: Path | None = None) -> dict:
     source = database or db.DB_PATH
     marker, report, _, _ = _paths(source)
@@ -57,7 +61,7 @@ def status(database: Path | None = None) -> dict:
             stored = {}
     except (ValueError, OSError):
         stored = {}
-    return {**stored, "pending": marker.exists(), "database_bytes": source.stat().st_size if source.exists() else None}
+    return {**stored, "enabled": offline_maintenance_enabled(), "pending": marker.exists(), "database_bytes": source.stat().st_size if source.exists() else None}
 
 
 def _space_ok(database: Path) -> tuple[bool, int]:
@@ -176,7 +180,7 @@ def _cold_start_safe(source: Path) -> bool:
         return False
 
 
-def compact_before_server_start(database: Path | None = None) -> dict:
+def compact_before_server_start(database: Path | None = None, *, allow_compaction: bool = True) -> dict:
     """Run only at cold process startup, with no other DB connections alive.
 
     A failure never overwrites the source. The transactionally copied result
@@ -203,6 +207,10 @@ def compact_before_server_start(database: Path | None = None) -> dict:
         result = {"status": "interrupted_swap_rolled_back", "last_result": "restored_original"}
         _write_json(report, result)
         return result
+    if not allow_compaction:
+        # Preserve the pending request for later opt-in. An interrupted swap
+        # above must still be recovered before the server may open the DB.
+        return {"status": "disabled_pending_deferred", "pending": True}
     if not _cold_start_safe(source):
         return {"status": "unsafe_control_state_deferred"}
     sufficient, free = _space_ok(source)
