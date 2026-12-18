@@ -138,7 +138,7 @@ class HomeAssistantClient:
             response=await client.get(f"{self.base_url}/states/{entity_id}",headers=self._headers(),timeout=self.timeout)
             if response.status_code==404: return StateValue(entity_id=entity_id,available=False,normalized_unit=target_unit)
             response.raise_for_status(); data=response.json(); raw=data.get("state"); available=raw not in (None,"unknown","unavailable",""); attrs=data.get("attributes",{}) or {}; source_unit=attrs.get("unit_of_measurement"); state=_normalize_value(raw,source_unit,target_unit) if available else None
-            return StateValue(entity_id=entity_id,state=state,available=available,last_updated=data.get("last_updated"),source_unit=source_unit,normalized_unit=target_unit or source_unit)
+            return StateValue(entity_id=entity_id,state=state,available=available,last_updated=data.get("last_updated"),last_reported=data.get("last_reported"),source_unit=source_unit,normalized_unit=target_unit or source_unit)
         except Exception:
             return StateValue(entity_id=entity_id,available=False,normalized_unit=target_unit)
 

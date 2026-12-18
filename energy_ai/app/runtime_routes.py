@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import sqlite3
 import json
 from datetime import datetime, timezone
 from pathlib import Path
@@ -40,6 +41,8 @@ from .pv_auto import automatic_pv_retraining_once, pv_auto_status
 from .regret_decomposition import regret_decomposition
 from .settings_store import load_setting_overrides, settings_status
 from .actuator_config import effective_actuator_config_report
+from .actuator_mode_recovery import coordinator_status, cancel_recovery
+from .control_serialization import manual_transition
 from .actuator_release_state import release_status
 
 OPTIONS_PATH = Path("/data/options.json")
@@ -389,6 +392,7 @@ def install_runtime_routes(
         return {"ok": True, "override": item, "refresh": await _refresh_after_override()}
 
     @app.post("/control/mode/{mode}", tags=["control"])
+    @manual_transition(actuator)
     async def control_mode(mode: str):
         normalized = str(mode).strip().lower()
         if normalized not in {"shadow", "active", "paused"}: raise HTTPException(400, f"unsupported mode {normalized!r}")
@@ -449,7 +453,24 @@ def install_runtime_routes(
     # ---- Actuator ------------------------------------------------------------
     @app.get("/actuator/status", tags=["actuator"])
     async def actuator_status():
-        data = await actuator.status(); data["safe_release"] = await asyncio.to_thread(release_status); return data
+        data = await actuator.status(); data["safe_release"] = await asyncio.to_thread(release_status); data["recovery"] = coordinator_status(actuator); return data
+
+    @app.get("/actuator/recovery/status", tags=["actuator"])
+    async def actuator_recovery_status():
+        return coordinator_status(actuator)
+
+    @app.post("/actuator/recovery/cancel", tags=["actuator"])
+    async def actuator_recovery_cancel():
+        cancel_recovery(actuator, "operator_cancelled")
+        return coordinator_status(actuator)
+
+    @app.get("/actuator/recovery/history", tags=["actuator"])
+    async def actuator_recovery_history(limit: int = Query(100, ge=1, le=500)):
+        def read():
+            with sqlite3.connect(DB_PATH, timeout=2) as c:
+                rows = c.execute("SELECT created_at,reason,payload_json FROM actuator_event WHERE event_type='actuator_recovery' ORDER BY event_id DESC LIMIT ?", (limit,)).fetchall()
+            return [{"created_at": r[0], "phase": r[1], "payload": json.loads(r[2])} for r in rows]
+        return {"events": await asyncio.to_thread(read)}
 
     @app.get("/actuator/timing/status", tags=["actuator"])
     async def actuator_timing_status():
@@ -467,11 +488,13 @@ def install_runtime_routes(
     async def actuator_preflight(): return await actuator.preflight()
 
     @app.post("/actuator/arm", tags=["actuator"])
+    @manual_transition(actuator)
     async def actuator_arm(confirm: bool = Query(False)):
         if not confirm: raise HTTPException(400, "confirm=true is required; arming performs a physical zero-target/mode handshake")
         return await actuator.zero_handshake_and_arm()
 
     @app.post("/actuator/disarm", tags=["actuator"])
+    @manual_transition(actuator)
     async def actuator_disarm(): return await actuator.disarm("api")
 
     @app.post("/actuator/run", tags=["actuator"])

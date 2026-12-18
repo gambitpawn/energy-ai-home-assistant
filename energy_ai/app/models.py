@@ -8,6 +8,7 @@ class StateValue(BaseModel):
     state: Any = None
     available: bool = False
     last_updated: str | None = None
+    last_reported: str | None = None
     source_unit: str | None = None
     normalized_unit: str | None = None
 

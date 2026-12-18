@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Awaitable, Callable
 
 from .production_state import status as production_status
+from .control_serialization import ControlLock
 
 # A future decision may have been calculated shortly before a quarter boundary.
 # At the boundary the optimizer pipeline immediately creates a fresher shared
@@ -81,7 +82,9 @@ class DecisionStartScheduler:
         self._original_status = actuator.status
         self._pending: dict[str, dict[str, Any]] = {}
         self._wake = asyncio.Event()
-        self._control_lock = asyncio.Lock()
+        self._control_lock = ControlLock()
+        self._generation = 0
+        self.recovery_not_before = None
         self._runner_task: asyncio.Task | None = None
         self._last_submission: dict[str, Any] | None = None
         self._last_dispatch: dict[str, Any] | None = None
@@ -176,6 +179,7 @@ class DecisionStartScheduler:
         key = str(timing["decision_start"])
         if timing["state"] == "future":
             queued = dict(candidate)
+            queued["_control_generation"] = self._generation
             queued["_scheduler_submitted_at"] = now.isoformat()
             replaced = key in self._pending
             self._pending[key] = queued
@@ -200,13 +204,19 @@ class DecisionStartScheduler:
         # reaches the physical actuator for the refreshed selection.
         replaced_pre_boundary = self._pending.pop(key, None) is not None
         self._wake.set()
-        result = await self._dispatch_started(candidate)
+        result = await self._dispatch_started({**candidate, "_control_generation": self._generation})
         if isinstance(result, dict):
             result = {**result, "replaced_pre_boundary_candidate": replaced_pre_boundary}
         return result
 
     async def _dispatch_started(self, candidate: dict[str, Any]) -> dict[str, Any]:
         async with self._control_lock:
+            if candidate.get("_control_generation", self._generation) != self._generation:
+                return {"status": "rejected", "reason": "control_generation_changed", "physical_write_performed": False}
+            if self.recovery_not_before is not None:
+                from .actuator_mode_recovery import fresh_recovery_candidate
+                if not await fresh_recovery_candidate(candidate, self.recovery_not_before):
+                    return {"status": "rejected", "reason": "waiting_for_post_recovery_candidate", "physical_write_performed": False}
             result = await self._original_process_candidate(candidate)
         self._last_dispatch = {
             "at": self._now().isoformat(),
@@ -265,7 +275,7 @@ class DecisionStartScheduler:
             self._last_error = repr(exc)
             if production_status().get("physical_writes_enabled"):
                 try:
-                    await self._original_fail_safe(
+                    await self.fail_safe(
                         "decision_start_dispatch_exception",
                         {"error": repr(exc), "candidate": candidate},
                     )
@@ -335,6 +345,7 @@ class DecisionStartScheduler:
             return await self._original_watchdog_tick()
 
     async def clear_pending(self, reason: str) -> None:
+        self._generation += 1
         if self._pending:
             self._last_submission = {
                 "at": self._now().isoformat(),
@@ -346,12 +357,21 @@ class DecisionStartScheduler:
         self._wake.set()
 
     async def disarm(self, reason: str = "manual") -> dict[str, Any]:
+        from .actuator_mode_recovery import cancel_recovery
+        cancel_recovery(self.actuator, reason)
         await self.clear_pending(f"disarm:{reason}")
-        return await self._original_disarm(reason)
+        async with self._control_lock:
+            self.recovery_not_before = None
+            return await self._original_disarm(reason)
 
     async def fail_safe(self, reason: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        from .actuator_mode_recovery import cancel_recovery, _RECOVERABLE
+        if reason not in _RECOVERABLE and reason != "automatic_recovery_attempt_failed":
+            cancel_recovery(self.actuator, reason)
         await self.clear_pending(f"fail_safe:{reason}")
-        return await self._original_fail_safe(reason, payload)
+        async with self._control_lock:
+            self.recovery_not_before = None
+            return await self._original_fail_safe(reason, payload)
 
     async def actuator_status(self) -> dict[str, Any]:
         data = await self._original_status()

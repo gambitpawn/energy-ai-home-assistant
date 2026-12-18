@@ -74,10 +74,10 @@ install_arm_control_mode_patch()
 # watchdog implementation.
 install_actuator_watchdog_patch()
 
-# A freshly rebooted inverter can briefly accept EMS BattCtrl and then return to
-# its normal General mode while completing startup. Recover exactly one such drift
-# at verified zero power during the first 15 minutes after a successful arm.
+# Use the explicitly enabled, fail-closed zero-target recovery policy.
 install_actuator_mode_recovery_patch()
+from .control_serialization import serialize_adapter
+serialize_adapter(base.ADAPTER, base.ACTUATOR_TIMING._control_lock)
 
 # Exclude retired learned engines before operator/automatic routing is installed.
 install_retired_selector_guard()

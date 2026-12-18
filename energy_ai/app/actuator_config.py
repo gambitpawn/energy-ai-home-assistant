@@ -22,6 +22,12 @@ ACTUATOR_DEFAULTS: dict[str, Any] = {
     "actuator_zero_deadband_kw": 0.05,
     "actuator_min_action_change_kw": 0.10,
     "actuator_watchdog_poll_seconds": 30.0,
+    "actuator_recovery_enabled": "false",
+    "actuator_recovery_modes": "ToU,General",
+    "actuator_recovery_stable_seconds": 60.0,
+    "actuator_recovery_window_seconds": 1800.0,
+    "actuator_recovery_max_attempts": 2.0,
+    "actuator_recovery_observations": 3.0,
 }
 
 OPTION_TO_RUNTIME = {
@@ -37,6 +43,12 @@ OPTION_TO_RUNTIME = {
     "actuator_zero_deadband_kw": ("actuator", "zero_deadband_kw"),
     "actuator_min_action_change_kw": ("actuator", "min_action_change_kw"),
     "actuator_watchdog_poll_seconds": ("actuator", "watchdog_poll_seconds"),
+    "actuator_recovery_enabled": ("actuator", "recovery_enabled"),
+    "actuator_recovery_modes": ("actuator", "recovery_modes"),
+    "actuator_recovery_stable_seconds": ("actuator", "recovery_stable_seconds"),
+    "actuator_recovery_window_seconds": ("actuator", "recovery_window_seconds"),
+    "actuator_recovery_max_attempts": ("actuator", "recovery_max_attempts"),
+    "actuator_recovery_observations": ("actuator", "recovery_observations"),
 }
 
 
@@ -77,6 +89,8 @@ def _persisted_value(key: str, raw: dict[str, Any], overrides: dict[str, Any]) -
     else:
         value = ACTUATOR_DEFAULTS[key]
     default = ACTUATOR_DEFAULTS[key]
+    if key == "actuator_recovery_enabled":
+        return "true" if str(value).lower() == "true" else "false"
     if isinstance(default, float):
         try:
             return float(default if value in (None, "") else value)
@@ -95,8 +109,10 @@ def _source(key: str, raw: dict[str, Any], overrides: dict[str, Any]) -> str:
 
 def _runtime_value(cfg: dict[str, Any], key: str) -> Any:
     section, runtime_key = OPTION_TO_RUNTIME[key]
-    value = (cfg.get(section) or {}).get(runtime_key)
     default = ACTUATOR_DEFAULTS[key]
+    value = (cfg.get(section) or {}).get(runtime_key, default if key.startswith("actuator_recovery_") else None)
+    if key == "actuator_recovery_enabled":
+        return "true" if str(value).lower() == "true" else "false"
     if key.startswith("entity_"):
         return str(value or "").strip()
     if isinstance(default, float):
@@ -235,5 +251,8 @@ def install_actuator_config(cfg: dict[str, Any]) -> dict[str, Any]:
         "process_crash_inverter_timeout_guaranteed": False,
         "config_loaded_at": datetime.now(timezone.utc).isoformat(),
     }
+    for key in ACTUATOR_DEFAULTS:
+        if key.startswith("actuator_recovery_"):
+            actuator[OPTION_TO_RUNTIME[key][1]] = _persisted_value(key, options, {})
     cfg["actuator"] = actuator
     return actuator
